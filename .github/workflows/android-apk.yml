@@ -1,0 +1,81 @@
+name: Build 369 Roulette Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '369-Roulette-Android-Source.zip'
+      - '.github/workflows/android-apk.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate and extract Android source ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP_FILE='369-Roulette-Android-Source.zip'
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "Expected $ZIP_FILE in the repository root."
+            echo "Files found in repository root:"
+            ls -la
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/369-roulette-source"
+          unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/369-roulette-source"
+          PROJECT_DIR="$RUNNER_TEMP/369-roulette-source/369-roulette"
+          test -f "$PROJECT_DIR/package.json"
+          test -f "$PROJECT_DIR/capacitor.config.json"
+          test -f "$PROJECT_DIR/www/index.html"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Install Capacitor dependencies
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: npm install
+
+      - name: Create Android platform and sync app
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          npx cap add android
+          npx cap sync android
+
+      - name: Build debug APK
+        working-directory: ${{ env.PROJECT_DIR }}/android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: 369-Roulette-Android-APK
+          path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+          
