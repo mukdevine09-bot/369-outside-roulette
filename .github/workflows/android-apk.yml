@@ -5,38 +5,19 @@ on:
   push:
     branches:
       - main
-    paths:
-      - '369-Roulette-Android-Source.zip'
-      - '.github/workflows/android-apk.yml'
 
 permissions:
   contents: read
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Locate and extract Android source ZIP
-        shell: bash
-        run: |
-          set -euo pipefail
-          ZIP_FILE='369-Roulette-Android-Source.zip'
-          if [ ! -f "$ZIP_FILE" ]; then
-            echo "Expected $ZIP_FILE in the repository root."
-            echo "Files found in repository root:"
-            ls -la
-            exit 1
-          fi
-          mkdir -p "$RUNNER_TEMP/369-roulette-source"
-          unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/369-roulette-source"
-          PROJECT_DIR="$RUNNER_TEMP/369-roulette-source/369-roulette"
-          test -f "$PROJECT_DIR/package.json"
-          test -f "$PROJECT_DIR/capacitor.config.json"
-          test -f "$PROJECT_DIR/www/index.html"
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
       - name: Set up Node.js 20
         uses: actions/setup-node@v4
@@ -49,24 +30,51 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      # GitHub's Ubuntu runner already includes Android command-line tools.
+      # Avoids the failing setup-android action shown in the previous run.
+      - name: Locate Android SDK tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          test -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --version
 
-      - name: Install Android SDK packages
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Verify preinstalled Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list_installed | grep -E 'platforms;android-35|build-tools;35.0.0|platform-tools'
+
+      - name: Extract 369 Roulette project ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP_FILE="$(find . -maxdepth 1 -type f -iname '369-Roulette-Android-Source.zip' -print -quit)"
+          if [ -z "$ZIP_FILE" ]; then
+            echo "369-Roulette-Android-Source.zip was not found in the repository root."
+            echo "Upload the ZIP to the main branch root, then rerun this workflow."
+            exit 1
+          fi
+          mkdir -p project
+          unzip -q "$ZIP_FILE" -d project
+          test -f project/369-roulette/package.json
+          test -f project/369-roulette/capacitor.config.json
+          test -f project/369-roulette/www/index.html
 
       - name: Install Capacitor dependencies
-        working-directory: ${{ env.PROJECT_DIR }}
+        working-directory: project/369-roulette
         run: npm install
 
       - name: Create Android platform and sync app
-        working-directory: ${{ env.PROJECT_DIR }}
+        working-directory: project/369-roulette
         run: |
           npx cap add android
           npx cap sync android
 
       - name: Build debug APK
-        working-directory: ${{ env.PROJECT_DIR }}/android
+        working-directory: project/369-roulette/android
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon assembleDebug
@@ -75,7 +83,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: 369-Roulette-Android-APK
-          path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
+          path: project/369-roulette/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-          retention-days: 14
           
